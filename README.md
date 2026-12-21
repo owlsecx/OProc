@@ -1,91 +1,83 @@
-# 🦉 OProc
+<h1 align="center">🦉 OProc</h1>
+
+<p align="center"><b>Process Behavioral & Memory Forensic Analyzer</b><br/>
+tree tracking · socket/file mapping · memory strings · dump · IDS</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Platform-Linux-0a0c10?style=flat-square"/>
-  <img src="https://img.shields.io/badge/Category-OForensics-blue?style=flat-square"/>
-  <img src="https://img.shields.io/badge/License-Source_by_2027-red?style=flat-square"/>
-  <img src="https://img.shields.io/badge/Part%20of-OwlSec%20Toolkit-7b5ea7?style=flat-square"/>
-  <img src="https://img.shields.io/badge/Version-1.0-cyan?style=flat-square"/>
+  <img src="https://img.shields.io/badge/Platform-Linux-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/Category-OForensics-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/License-GPL--3.0-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/Python-3.8%2B-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/Version-1.0-0a0a0a?style=flat-square&labelColor=b30000"/>
 </p>
 
-> **OProc** — Process Behavioral & Memory Forensic Analyzer
+<p align="center"><a href="https://owlsec.org"><b>owlsec.org</b></a></p>
 
 ---
 
-> ⚠️ **AUTHORISED USE ONLY** — Use only on systems you own or have explicit written permission to test. Unauthorised use is illegal.
-
----
+> ⚠️ **AUTHORISED USE ONLY.** Inspect only systems you own or are explicitly
+> permitted to assess. The deep forensic modules require **root**.
 
 ## 📌 Overview
 
-OProc is a process behavioral and memory forensic analyzer for Linux. It tracks process trees, maps sockets and open files, extracts memory strings and can dump process memory for authorized forensic analysis. It also includes a lightweight intrusion-detection mode.
+OProc is a **live process forensic console** for Linux. It walks the **process
+tree**, performs **deep per-PID inspection**, maps **sockets and file
+descriptors**, scans and **dumps process memory**, detects **behavioral
+anomalies**, runs an **IDS rule scan**, builds a **forensic timeline**, reviews
+**namespaces**, hashes **binaries**, extracts **environment secrets**, and
+writes an **HTML report** — reading everything through `/proc`. It runs as an
+interactive console or via direct CLI flags, and logs every action.
 
----
+## 💭 Why I built this
+
+When a box looks compromised, the questions are always the same: what is this
+PID, who started it, what is it talking to, what's in its memory, does it match
+anything suspicious? Answering them means juggling `ps`, `lsof`, `ss`,
+`/proc/<pid>/maps`, `gcore` and a notebook. I wanted one root console that walks
+the tree, inspects a PID end to end, maps its sockets and FDs, scans its memory,
+flags anomalies against IDS rules, and writes a timeline and an HTML report.
 
 ## ✨ Features
 
-- Process-tree tracking with socket and open-file mapping
-- Memory string extraction and process memory dump
-- Live process watching by PID
-- Environment scan for secret-like keys
-- Namespace and cgroup inspection per PID
-- Two-PID comparison, IDS mode and JSON/HTML export
+- **Tree** — full process-tree tracking and PID comparison
+- **Inspect** — deep per-PID inspection (status, cmdline, exe, cwd, maps, FDs)
+- **Network** — socket map and open file-descriptor map
+- **Memory** — string scanning and full memory dumps
+- **Detection** — behavioral anomaly detection, IDS rule scan, forensic timeline
+- **Extras** — namespace review, binary hashing, environment-secret extraction, HTML report, live watch
+- Interactive console TUI, direct CLI flags, and an action log
 
----
+## 📥 Install
 
-## ⚙️ Requirements
+```bash
+git clone https://github.com/owlsecx/OProc.git
+cd OProc
+pip install .           # installs the `OProc` command
+# or: python3 -m oproc
+```
 
-- **Linux**
-- **No Python installation needed** — runs as a standalone executable
-
----
+Pure standard library — no third-party dependencies. Needs **root** for deep
+inspection.
 
 ## 🚀 Usage
 
 ```bash
-./OProc --batch 1234
-./OProc --watch 1234
-./OProc --compare 1000 2000
-./OProc --help
+sudo OProc                      # interactive console
+sudo OProc --watch 1234         # live-watch a PID
+OProc --version
+OProc --help
 ```
 
----
+## 🗂️ Project layout
+
+A Python package (`oproc/`): `colours`, `logging_setup`, `paths`, `banner_help`,
+`procio`, `detect`, `forensics`, `html_report`, `ids`, `timeline`, `actions`,
+`cli`, `menu` and `entry_point`.
 
 ## 📦 Part of OwlSec Toolkit
 
-This tool is part of the **OwlSec** suite — a collection of 275+ security and privacy tools.
-
-🔗 [owlsec.org](https://owlsec.org)
-
----
+275+ original security and privacy tools — [owlsec.org](https://owlsec.org).
 
 ## ©️ License
 
-© 2026 Owlsec LLC. All rights reserved — source will be published by 1 January 2027.
-
-*Tools are distributed as pre-built executables until their source is published, by 1 January 2027 at the latest.*
-
----
-
-## 🔍 Verification & Transparency
-
-This tool is a pre-built executable until its source is published. These files let you see exactly what is inside it,
-without the source:
-
-- [`SBOM.cdx.json`](SBOM.cdx.json) — CycloneDX inventory: SHA-256 of this
-  binary, bundled CPython version, and every bundled library with its exact
-  version and license. Feed it to Grype, Trivy or Dependency-Track to audit
-  our dependencies for CVEs yourself.
-- [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) — the full license text
-  of every third-party component, extracted from this binary.
-
-**No telemetry, no analytics, no licence check-in.** This tool does not phone
-home. Verify that claim yourself:
-
-```bash
-sudo strace -f -e trace=network ./OProc --help   # watch every network call
-firejail --net=none ./OProc --help               # deny the network entirely
-```
-
-Release signing, GPL compliance and vulnerability reporting:
-[**TRUST.md**](https://github.com/owlsecx/owl-os/blob/main/TRUST.md)
+© 2026 Khaled.s.Haddad / Owlsec LLC — [GNU GPL-3.0](LICENSE).
