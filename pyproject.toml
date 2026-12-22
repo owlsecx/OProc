@@ -8,7 +8,7 @@ version = "1.0"
 description = "Process behavioral & memory forensic analyzer — root-privileged live process forensics: process-tree tracking, deep per-PID inspection, socket/file-descriptor mapping, memory string scanning and dumps, anomaly detection, an IDS rule scan, a behavioral timeline, namespace review, binary hashing, environment-secret extraction and an HTML report"
 readme = "README.md"
 requires-python = ">=3.8"
-license = { text = "GPL-3.0" }
+license = { text = "GPL-3.0-only" }
 authors = [{ name = "khaled.s.haddad" }]
 keywords = ["process", "forensics", "memory", "proc", "incident-response", "ids", "anomaly-detection", "linux", "owlsec"]
 classifiers = [
