@@ -1,91 +1,63 @@
 from __future__ import annotations
 
 import json
-import re
 import time
 
-from .colours import C, color, section
-from .detect import MINER_PATTERNS, NET_TOOLS, SUSPICIOUS_CMDS, WEB_USERS
+from .colours import C, color, plain, section
+from .detect import findings
+from .html_report import render_scan_report
 from .logging_setup import log
 from .paths import output_path
 from .procio import all_pids, proc_cmdline, proc_exe, proc_status, proc_uid_name, read_proc
 
-IDS_RULES = [
-    # (name, check_fn)
-    ("Webshell Execution",     lambda p, st, cmd, exe: (
-        proc_uid_name(st.get("Uid","?").split()[0]) in WEB_USERS and
-        any(s in cmd for s in ["sh", "bash", "python", "perl", "ruby", "php"])
-    )),
-    ("Deleted Executable",     lambda p, st, cmd, exe: "(deleted)" in exe),
-    ("LD_PRELOAD Injection",   lambda p, st, cmd, exe: "LD_PRELOAD" in (
-        (read_proc(p, "environ", binary=True) or b"").decode("utf-8","ignore")
-    )),
-    ("Reverse Shell Pattern",  lambda p, st, cmd, exe: bool(re.search(
-        r'/dev/tcp|/dev/udp|nc\s+-e|bash\s+-i', cmd, re.I
-    ))),
-    ("Crypto Miner",           lambda p, st, cmd, exe: any(
-        m in cmd.lower() or m in exe.lower() for m in MINER_PATTERNS
-    )),
-    ("Anonymous Exec Memory",  lambda p, st, cmd, exe: _has_anon_exec(p)),
-    ("ptrace Attached",        lambda p, st, cmd, exe: st.get("TracerPid","0") != "0"),
-    ("Hidden Process Name",    lambda p, st, cmd, exe: st.get("Name","").startswith(".")),
-    ("Network Tool Running",   lambda p, st, cmd, exe: st.get("Name","") in NET_TOOLS),
-    ("Spawned from Cron/Init", lambda p, st, cmd, exe: st.get("PPid","1") in ("1","") and
-        st.get("Name","") in SUSPICIOUS_CMDS),
-]
 
-def _has_anon_exec(pid):
-    maps = read_proc(str(pid), "maps")
-    if not maps:
-        return False
-    for line in maps.splitlines():
-        parts = line.split()
-        if len(parts) >= 5 and 'x' in parts[1] and len(parts) < 6:
-            return True
-    return False
-
-def ids_scan():
-    section("INTRUSION DETECTION SCAN — ALL PROCESSES", C.RED)
-    print()
-    hits = []
-
-    pids = all_pids()
-    total = len(pids)
-    print(color(f"  [*] Scanning {total} processes...\n", C.CYAN))
-
-    for pid in pids:
+def scan_processes():
+    """(hits, processes looked at, processes whose memory map may not be read)"""
+    hits, seen, closed = [], 0, 0
+    for pid in all_pids():
         st = proc_status(str(pid))
         if not st:
             continue
-        cmd = proc_cmdline(str(pid))
-        exe = proc_exe(str(pid))
-        fired = []
+        seen += 1
+        if st.get("VmSize") and read_proc(str(pid), "maps") is None:
+            closed += 1
+        user = proc_uid_name(st.get("Uid", "?").split()[0])
+        found = findings(pid, st, user)
+        if found:
+            hits.append({"pid": str(pid), "name": st.get("Name", "?"), "user": user, "exe": proc_exe(str(pid)), "cmd": proc_cmdline(str(pid)),
+                         "level": "ALERT" if any(level == "ALERT" for level, _r, _d in found) else "NOTE",
+                         "rules": [{"level": level, "rule": rule, "detail": detail} for level, rule, detail in found]})
+    hits.sort(key=lambda h: h["level"])
+    return hits, seen, closed
 
-        for rule_name, rule_fn in IDS_RULES:
-            try:
-                if rule_fn(str(pid), st, cmd, exe):
-                    fired.append(rule_name)
-            except:
-                pass
 
-        if fired:
-            name = st.get("Name", "?")
-            uid  = st.get("Uid","?").split()[0]
-            print(color(f"  ┌─ PID {pid} ({name}) UID={uid}", C.RED, C.BOLD))
-            print(f"  │  EXE: {color(exe, C.YELLOW)}")
-            print(f"  │  CMD: {color(cmd[:120], C.GRAY)}")
-            for rule in fired:
-                print(color(f"  │  [!] {rule}", C.RED))
-            print(color("  └" + "─" * 60, C.RED))
-            print()
-            hits.append({"pid": str(pid), "name": name, "exe": exe, "rules": fired})
-            log(f"IDS HIT | PID={pid} Name={name} Rules={fired}", "warning")
-
-    if not hits:
-        print(color("  [✔] No intrusion indicators found.", C.GREEN))
+def ids_scan():
+    """Scan every process; returns the number of processes with an ALERT."""
+    section("INTRUSION DETECTION SCAN — ALL PROCESSES", C.RED)
+    print()
+    hits, seen, closed = scan_processes()
+    print(color(f"  [*] {seen} processes looked at.\n", C.CYAN))
+    if closed:
+        print(color(f"  [!] {closed} processes could not be read completely — run as root.\n", C.YELLOW))
+    for h in hits:
+        clr = C.RED if h["level"] == "ALERT" else C.YELLOW
+        print(color(f"  ┌─ {h['level']}  PID {h['pid']} ({plain(h['name'])}) user={h['user']}", clr, C.BOLD))
+        print(f"  │  EXE: {color(plain(h['exe']), C.YELLOW)}")
+        print(f"  │  CMD: {color(plain(h['cmd'])[:120], C.GRAY)}")
+        for rule in h["rules"]:
+            print(color(f"  │  [{'!' if rule['level'] == 'ALERT' else 'i'}] {rule['rule']} — {plain(rule['detail'])}", C.RED if rule["level"] == "ALERT" else C.GRAY))
+        print(color("  └" + "─" * 60, clr))
+        print()
+        log(f"IDS {h['level']} | PID={h['pid']} Name={plain(h['name'])} Rules={[x['rule'] for x in h['rules']]}", "warning")
+    alerts = sum(h["level"] == "ALERT" for h in hits)
+    if alerts:
+        print(color(f"  [!] {alerts} process(es) with an ALERT, {len(hits) - alerts} with notes only.", C.RED, C.BOLD))
     else:
-        print(color(f"\n  [!] {len(hits)} suspicious process(es) detected!", C.RED, C.BOLD))
-        ts = int(time.time())
-        out = output_path(f"ids_report_{ts}.json")
-        out.write_text(json.dumps(hits, indent=2))
-        print(color(f"  [✔] IDS report saved: {out}", C.GREEN))
+        print(color(f"  [✔] No alerts. {len(hits)} process(es) with notes.", C.GREEN))
+    ts = int(time.time())
+    out = output_path(f"ids_report_{ts}.json")
+    out.write_text(json.dumps({"processes": seen, "not_readable": closed, "hits": hits}, indent=2), encoding="utf-8")
+    page = output_path(f"ids_report_{ts}.html")
+    page.write_text(render_scan_report(hits, seen, closed), encoding="utf-8", errors="replace")
+    print(color(f"  [✔] Reports saved: {out}, {page.name}", C.GREEN))
+    return alerts

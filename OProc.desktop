@@ -3,7 +3,7 @@
 Type=Application
 Version=1.0
 Name=OProc
-GenericName=Link OProc
+GenericName=Process & Runtime Forensics
 Comment=Process and runtime forensics — tree, memory, IDS, namespaces
 Exec=x-terminal-emulator -e bash -c "sudo /usr/bin/OProc; echo; read -n1 -s -r -p 'Press any key to close...'"
 Icon=/usr/share/icons/Owl.png

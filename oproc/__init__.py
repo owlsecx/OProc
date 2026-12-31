@@ -4,7 +4,6 @@
 # anomaly detection, an IDS rule scan, a behavioral timeline, namespace review,
 # binary hashing, environment-secret extraction and an HTML report.
 
-__version__ = "1.0"
-__author__  = "khaled.s.haddad"
-__website__ = "owlsec.org"
 __license__ = "GPL-3.0"
+
+from .identity import __author__, __version__, __website__

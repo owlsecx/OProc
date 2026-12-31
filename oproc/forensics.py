@@ -6,18 +6,17 @@ import json
 import os
 import re
 import subprocess
-import sys
 import time
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 
-from .colours import C, color, hr, section
-from .detect import SUSPICIOUS_ENV_VARS, detect_anomalies
-from .html_report import render_html_report
+from .colours import C, color, hr, plain, section
+from .detect import SUSPICIOUS_ENV_VARS, deleted_program, detect_anomalies
+from .html_report import render_inspection
 from .logging_setup import log, logger
 from .paths import output_path, validate_pid
-from .procio import all_pids, proc_cmdline, proc_cwd, proc_exe, proc_exists, proc_status, proc_uid_name, read_proc
+from .procio import all_pids, memory_regions, proc_cmdline, proc_cwd, proc_exe, proc_exists, proc_start, proc_status, proc_uid_name, read_proc
 
 def get_process_tree(export=False):
     section("PROCESS TREE — BEHAVIORAL ANOMALY ANALYSIS", C.YELLOW)
@@ -41,7 +40,7 @@ def get_process_tree(export=False):
         output = subprocess.check_output(cmd, text=True, timeout=10)
 
         for line in output.strip().splitlines():
-            parts = line.split()
+            parts = line.split(None, 6)         # a name may hold blanks
             if len(parts) < 7:
                 continue
             pid, ppid, user, cpu, mem, stat, comm = parts[0], parts[1], parts[2], parts[3], parts[4], parts[5], parts[6]
@@ -60,12 +59,12 @@ def get_process_tree(export=False):
                 f"{color(cpu+'%', cpu_color):<13}"
                 f"{color(mem+'%', mem_color):<13}"
                 f"{color(stat, C.GRAY):<13}"
-                f"{color(comm, C.GREEN):<29}"
+                f"{color(plain(comm), C.GREEN):<29}"
                 f"{alert_str}"
             )
             print(row)
 
-            log_alert = " ".join(re.sub(r'\033\[[0-9;]*m', '', a) for a in alerts)
+            log_alert = " ".join(plain(a) for a in alerts)
             log(f"Tree | PID={pid} PPID={ppid} User={user} CPU={cpu} MEM={mem} Cmd={comm} Alerts={log_alert}")
 
             if export:
@@ -96,12 +95,12 @@ def get_process_tree(export=False):
 def deep_inspect_pid(pid, export_fmt=None):
     if not str(pid).isdigit():
         print(color("  [!] Invalid PID", C.RED))
-        return
+        return None
     pid = str(pid)
 
     if not proc_exists(pid):
         print(color(f"  [!] PID {pid} does not exist.", C.RED))
-        return
+        return None
 
     section(f"DEEP FORENSIC INSPECTION — PID {pid}", C.CYAN)
     report = {"pid": pid, "timestamp": datetime.now().isoformat(), "sections": {}}
@@ -130,12 +129,14 @@ def deep_inspect_pid(pid, export_fmt=None):
         ("Threads",   threads),
         ("VmRSS",     vmrss),
         ("TracerPid", tracer + (color(" ← BEING TRACED!", C.RED, C.BOLD) if tracer != "0" else "")),
-        ("Cmdline",   cmd[:200] + ("..." if len(cmd) > 200 else "")),
+        ("Started",   datetime.fromtimestamp(proc_start(pid)).strftime("%Y-%m-%d %H:%M:%S")),
+        ("Cmdline",   cmd),
     ]
     for k, v in rows:
-        print(f"  {color(k+':', C.YELLOW):<25} {v}")
+        shown = plain(v)
+        print(f"  {color(k+':', C.YELLOW):<25} {shown[:200] + ('...' if len(shown) > 200 else '')}")
 
-    report["sections"]["basic"] = {k: v for k, v in rows}
+    report["sections"]["basic"] = {k: plain(v) for k, v in rows}
     log(f"Inspect | PID={pid} Name={name} EXE={exe} UID={uid}")
 
     # ── Parent & Children ───────────────────────────────────────────────────
@@ -174,7 +175,7 @@ def deep_inspect_pid(pid, export_fmt=None):
     else:
         print(color("  No behavioral anomalies detected.", C.GREEN))
 
-    report["sections"]["alerts"] = [re.sub(r'\033\[[0-9;]*m', '', a) for a in alerts]
+    report["sections"]["alerts"] = [plain(a) for a in alerts]
 
     # ── Open Files & Sockets (lsof) ─────────────────────────────────────────
     print(color("\n  ─── OPEN FILES & NETWORK SOCKETS ────────────────────────────────", C.CYAN))
@@ -210,7 +211,7 @@ def deep_inspect_pid(pid, export_fmt=None):
                 target = os.readlink(str(fd))
                 fd_info[fd.name] = target
                 fd_color = C.MAGENTA if "socket" in target else (C.YELLOW if "pipe" in target else C.WHITE)
-                print(f"  {color('fd'+fd.name+':', C.CYAN):<12} {color(target, fd_color)}")
+                print(f"  {color('fd'+fd.name+':', C.CYAN):<12} {color(plain(target), fd_color)}")
             except:
                 pass
     except PermissionError:
@@ -230,7 +231,7 @@ def deep_inspect_pid(pid, export_fmt=None):
                 v = v.decode("utf-8", "ignore")
                 env_vars[k] = v
                 highlight = C.RED if k in SUSPICIOUS_ENV_VARS else C.DIM
-                print(f"  {color(k, highlight)}={v[:100]}")
+                print(f"  {color(k, highlight)}={plain(v)[:100]}")
     else:
         print(color("  (empty or not readable)", C.GRAY))
 
@@ -247,17 +248,17 @@ def deep_inspect_pid(pid, export_fmt=None):
             if len(parts) < 5:
                 continue
             perms = parts[1]
-            name  = parts[5] if len(parts) > 5 else "[anon]"
-            key   = name.split("/")[-1] if "/" in name else name
+            label = parts[5] if len(parts) > 5 else "[anon]"
+            key   = label.split("/")[-1] if "/" in label else label
             map_summary[key] += 1
-            if "x" in perms and not name:
+            if "x" in perms and "w" in perms and label == "[anon]":
                 anon_exec_count += 1
 
         for lib, count in sorted(map_summary.items(), key=lambda x: -x[1])[:20]:
             print(f"  {color(str(count)+'x', C.YELLOW):<8} {lib}")
 
         if anon_exec_count > 0:
-            print(color(f"\n  [!] WARNING: {anon_exec_count} anonymous EXECUTABLE memory regions found! (shellcode?)", C.RED, C.BOLD))
+            print(color(f"\n  [!] WARNING: {anon_exec_count} anonymous memory regions are writable AND executable (JIT compiler or injected code)", C.RED, C.BOLD))
     else:
         print(color("  [!] Cannot read memory maps", C.YELLOW))
 
@@ -277,12 +278,12 @@ def deep_inspect_pid(pid, export_fmt=None):
     ts = int(time.time())
     if export_fmt in ("json", "both"):
         out = output_path(f"inspect_{pid}_{ts}.json")
-        out.write_text(json.dumps(report, indent=2, default=str))
+        out.write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
         print(color(f"\n  [✔] JSON report saved: {out}", C.GREEN))
 
     if export_fmt in ("html", "both"):
         out = output_path(f"inspect_{pid}_{ts}.html")
-        out.write_text(render_html_report(f"OProc Inspection — PID {pid}", report))
+        out.write_text(render_inspection(report), encoding="utf-8", errors="replace")
         print(color(f"\n  [✔] HTML report saved: {out}", C.GREEN))
 
     log(f"Deep inspect complete | PID={pid}")
@@ -301,62 +302,58 @@ def scan_memory_strings(pid, limit=60, show=True):
         re.IGNORECASE
     )
 
+    regions = [x for x in memory_regions(pid) if "r" in x[2] and not x[3].startswith("/") and x[3] not in ("[vvar]", "[vsyscall]", "[vvar_vclock]")]
+    if not regions:
+        if show: print(color("  [!] Cannot read maps", C.YELLOW))
+        return results
+    others, noted, cut = [], [], 0
     try:
-        maps_raw = read_proc(pid, "maps")
-        if not maps_raw:
-            if show: print(color("  [!] Cannot read maps", C.YELLOW))
-            return results
-
-        mem_path = f"/proc/{pid}/mem"
-        with open(mem_path, 'rb') as mem_f:
-            for line in maps_raw.splitlines():
-                parts = line.split()
-                if len(parts) < 2:
-                    continue
-                perms = parts[1]
-                name  = parts[5] if len(parts) > 5 else ""
-
-                if 'r' not in perms:
-                    continue
-                if name and not any(k in name for k in ["stack", "heap", "anon"]):
-                    if name.startswith("/"):
-                        continue  # skip mapped libs for speed
-
-                addr_range = parts[0]
-                start, end = [int(x, 16) for x in addr_range.split('-')]
-                size = end - start
-
-                if size > 1024 * 1024 * 20:  # skip > 20MB regions
-                    continue
-
-                try:
-                    mem_f.seek(start)
-                    chunk = mem_f.read(size)
-                except (OSError, OverflowError):
-                    continue
-
-                strings = re.findall(rb'[ -~]{7,}', chunk)
-                for s in strings:
-                    decoded = s.decode('ascii', 'ignore')
-                    entry = {"string": decoded[:200], "region": name or "[anon]", "interesting": bool(INTERESTING.search(decoded))}
-                    results.append(entry)
-                    if show and len(results) <= limit:
-                        c = C.RED if entry["interesting"] else C.DIM
-                        marker = color(" ◄ INTERESTING", C.RED) if entry["interesting"] else ""
-                        print(f"  {color(decoded[:100], c)}{marker}")
-
-                    if len(results) >= limit * 3:
-                        break
-
+        with open(f"/proc/{pid}/mem", "rb", buffering=0) as mem_f:
+            for start, end, _perms, name in regions:
+                for _offset, chunk in read_region(mem_f, start, end):
+                    for s in re.findall(rb"[ -~]{7,}", chunk):
+                        text = s.decode("ascii")
+                        if INTERESTING.search(text):
+                            if len(noted) < MAX_NOTED:
+                                noted.append({"string": text[:500], "region": name or "[anon]", "interesting": True})
+                            else:
+                                cut += 1
+                        elif len(others) < limit:
+                            others.append({"string": text[:200], "region": name or "[anon]", "interesting": False})
     except PermissionError:
         if show: print(color("  [!] Permission denied for /proc/mem (need root)", C.YELLOW))
-    except Exception as e:
+    except OSError as e:
         if show: print(color(f"  [!] String scan error: {e}", C.YELLOW))
 
-    if show and len(results) > limit:
-        print(color(f"\n  ... {len(results) - limit} more strings omitted", C.GRAY))
-
+    results = noted + others
+    if show:
+        for entry in results[:limit]:
+            mark = color(" ◄ INTERESTING", C.RED) if entry["interesting"] else ""
+            print(f"  {color(entry['string'][:100], C.RED if entry['interesting'] else C.DIM)}{mark}")
+        if len(results) > limit:
+            print(color(f"\n  ... {len(results) - limit} more in a saved report", C.GRAY))
+        if cut:
+            print(color(f"  ... {cut} more noted strings than the {MAX_NOTED} that are kept", C.YELLOW))
     return results
+
+
+MAX_NOTED = 2000                                # noted strings kept per process
+STEP = 4 * 1024 * 1024
+
+
+def read_region(mem_f, start, end):
+    """(address, bytes) pieces of a region; what cannot be read is left out."""
+    at = start
+    while at < end:
+        try:
+            mem_f.seek(at)
+            data = mem_f.read(min(STEP, end - at))
+        except (OSError, OverflowError, ValueError):
+            return
+        if not data:
+            return
+        yield at, data
+        at += len(data)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 3. MEMORY DUMP
@@ -369,7 +366,7 @@ def dump_memory(pid):
 
     if not proc_exists(pid):
         print(color(f"  [!] PID {pid} not found", C.RED))
-        return
+        return False
 
     section(f"MEMORY DUMP — PID {pid}", C.MAGENTA)
 
@@ -382,109 +379,80 @@ def dump_memory(pid):
     print(color("  [*] Reading memory regions...\n", C.CYAN))
 
     try:
-        maps_raw = read_proc(pid, "maps")
-        if not maps_raw:
+        regions = [x for x in memory_regions(pid) if "r" in x[2]]
+        if not regions:
             print(color("  [!] Cannot read memory maps", C.RED))
-            return
-
-        mem_path = f"/proc/{pid}/mem"
-        readable_regions = []
-        for line in maps_raw.splitlines():
-            parts = line.split()
-            if len(parts) < 2: continue
-            if 'r' in parts[1]:
-                start, end = [int(x, 16) for x in parts[0].split('-')]
-                readable_regions.append((start, end, parts[1], parts[5] if len(parts) > 5 else "[anon]"))
-
-        with gzip.open(str(dump_file), 'wb') as gz:
-            with open(mem_path, 'rb') as mem_f:
-                for i, (start, end, perms, name) in enumerate(readable_regions):
-                    size = end - start
-                    if size > 1024 * 1024 * 50:  # skip > 50MB
-                        print(color(f"  [skip] Region {hex(start)}-{hex(end)} ({size//1024}KB) too large", C.GRAY))
-                        continue
-                    try:
-                        mem_f.seek(start)
-                        data = mem_f.read(size)
-                        header = f"\n=== REGION {i}: {hex(start)}-{hex(end)} perms={perms} name={name} ===\n".encode()
-                        gz.write(header)
-                        gz.write(data)
-                        total_written += len(data)
-                        regions_dumped += 1
-                        sys.stdout.write(color(f"  [+] {hex(start)}-{hex(end)} ({len(data)//1024}KB) {name}\n", C.GREEN))
-                        sys.stdout.flush()
-                    except (OSError, OverflowError):
-                        continue
+            return False
+        missing = []
+        with open(f"/proc/{pid}/mem", "rb", buffering=0) as mem_f, gzip.open(str(dump_file), "wb", compresslevel=3) as gz:
+            for i, (start, end, perms, name) in enumerate(regions):
+                got = 0
+                for _at, data in read_region(mem_f, start, end):
+                    if not got:
+                        gz.write(f"\n=== REGION {i}: {hex(start)}-{hex(end)} perms={perms} name={name or '[anon]'} ===\n".encode())
+                    gz.write(data)
+                    got += len(data)
+                total_written += got
+                if got:
+                    regions_dumped += 1
+                    print(color(f"  [+] {hex(start)}-{hex(end)} ({got // 1024}KB) {plain(name)}", C.GREEN))
+                if got < end - start:
+                    missing.append(f"{hex(start)}-{hex(end)} {name}")
 
         print()
-        print(color(f"  [✔] Dump complete!", C.GREEN, C.BOLD))
+        if missing:
+            print(color(f"  [!] {len(missing)} region(s) not or only partly readable: " + plain(", ".join(missing[:4])), C.YELLOW))
+        print(color("  [✔] Dump complete!" if regions_dumped else "  [✘] Nothing could be read.", C.GREEN if regions_dumped else C.RED, C.BOLD))
         print(f"  {color('Regions dumped:', C.YELLOW)} {regions_dumped}")
         print(f"  {color('Total size:', C.YELLOW)} {total_written // 1024} KB")
         print(f"  {color('Saved to:', C.YELLOW)} {dump_file}")
         log(f"Memory dump | PID={pid} Regions={regions_dumped} Bytes={total_written} File={dump_file}")
+        return regions_dumped > 0
 
     except PermissionError:
         print(color("  [✘] Permission denied — root required", C.RED))
     except Exception as e:
         print(color(f"  [✘] Dump failed: {e}", C.RED))
         logger.error(f"Dump PID={pid} failed: {e}")
+    return False
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 4. NETWORK MAP
 # ─────────────────────────────────────────────────────────────────────────────
+def connections(pid=None):
+    """Every TCP and UDP socket as ss shows it; None when ss is missing."""
+    try:
+        out = subprocess.run(["ss", "-tuanpH"], capture_output=True, text=True, timeout=15, env={**os.environ, "LC_ALL": "C"}).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    rows = []
+    for line in out.splitlines():
+        parts = line.split(None, 6)
+        if len(parts) < 6:
+            continue
+        owners = re.findall(r'"([^"]*)",pid=(\d+)', parts[6] if len(parts) > 6 else "")
+        if pid and str(pid) not in [p for _n, p in owners]:
+            continue
+        rows.append({"proto": parts[0], "state": parts[1], "local": parts[4], "remote": parts[5],
+                     "processes": ", ".join(dict.fromkeys(f"{n}({p})" for n, p in owners))})
+    return rows
+
+
 def network_map(pid=None):
     section("LIVE NETWORK CONNECTION MAP", C.BLUE)
     print()
-    header = (
-        color(f"  {'PID':<8}", C.CYAN) +
-        color(f"{'PROCESS':<18}", C.CYAN) +
-        color(f"{'PROTO':<8}", C.CYAN) +
-        color(f"{'LOCAL':<25}", C.CYAN) +
-        color(f"{'REMOTE':<25}", C.CYAN) +
-        color("STATE", C.CYAN)
-    )
-    print(header)
+    print(color(f"  {'PROTO':<7}{'STATE':<12}{'LOCAL':<32}{'REMOTE':<32}PROCESSES", C.CYAN))
     print(hr("─", 100, C.GRAY))
-
-    try:
-        cmd = ["ss", "-tupn"]
-        if pid:
-            cmd += ["-p"]
-        out = subprocess.check_output(cmd, text=True, timeout=8, stderr=subprocess.DEVNULL)
-        for line in out.strip().splitlines()[1:]:
-            parts = line.split()
-            if len(parts) < 5:
-                continue
-            proto  = parts[0]
-            state  = parts[1]
-            local  = parts[4]
-            remote = parts[5] if len(parts) > 5 else "-"
-            proc   = line.split("pid=")[-1].split(",")[0] if "pid=" in line else "-"
-            pname  = line.split("comm=")[-1].split(",")[0].strip('"') if "comm=" in line else "-"
-
-            if pid and str(pid) not in proc:
-                continue
-
-            s_color = C.GREEN if state == "ESTAB" else (C.YELLOW if state == "LISTEN" else C.GRAY)
-            r_color = C.RED if not remote.startswith(("127.", "0.0.0", "-")) else C.GRAY
-
-            print(
-                f"  {color(proc, C.WHITE):<15}"
-                f"{color(pname, C.GREEN):<25}"
-                f"{color(proto, C.BLUE):<14}"
-                f"{color(local, C.CYAN):<32}"
-                f"{color(remote, r_color):<32}"
-                f"{color(state, s_color)}"
-            )
-    except FileNotFoundError:
-        print(color("  [!] ss not found, trying netstat...", C.YELLOW))
-        try:
-            out = subprocess.check_output(["netstat", "-tupn"], text=True, timeout=8, stderr=subprocess.DEVNULL)
-            print(out[:3000])
-        except:
-            print(color("  [!] Neither ss nor netstat available", C.RED))
-    except Exception as e:
-        print(color(f"  [✘] Network map error: {e}", C.RED))
+    rows = connections(pid)
+    if rows is None:
+        print(color("  [!] ss is not installed (package iproute2)", C.RED))
+        return
+    for r in rows:
+        s_color = C.GREEN if r["state"] == "ESTAB" else (C.YELLOW if r["state"] == "LISTEN" else C.GRAY)
+        local_only = r["remote"].startswith(("127.", "0.0.0.0", "*", "[::1]", "[::]"))
+        print(f"  {color(r['proto'].ljust(7), C.BLUE)}{color(r['state'].ljust(12), s_color)}"
+              f"{r['local']:<32}{color(r['remote'].ljust(32), C.GRAY if local_only else C.RED)}{color(plain(r['processes']) or '-', C.GREEN)}")
+    print(color(f"\n  [✔] {len(rows)} socket(s).", C.GREEN))
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 5. FILE DESCRIPTOR MAP
@@ -519,7 +487,7 @@ def fd_map_all():
                 try:
                     target = os.readlink(str(fd))
                     fc = C.MAGENTA if "socket" in target else (C.YELLOW if "pipe" in target else C.WHITE)
-                    print(f"    fd{fd.name:<5} → {color(target, fc)}")
+                    print(f"    fd{fd.name:<5} → {color(plain(target), fc)}")
                 except:
                     pass
         except PermissionError:
@@ -534,25 +502,30 @@ def hash_binary(pid, show=True):
     exe = proc_exe(pid)
     hashes = {}
 
-    if not exe or exe == "(unknown)" or not Path(exe.replace(" (deleted)", "")).exists():
-        if show: print(color(f"  [!] Cannot find executable: {exe}", C.YELLOW))
+    if exe == "(unknown)":
+        if show: print(color("  [!] No executable: a kernel thread, or not readable by this user", C.YELLOW))
         return hashes
 
-    real_exe = exe.replace(" (deleted)", "")
-
     try:
-        data = Path(real_exe).read_bytes()
-        md5    = hashlib.md5(data).hexdigest()
-        sha256 = hashlib.sha256(data).hexdigest()
-        sha512 = hashlib.sha512(data).hexdigest()
-
+        # /proc/PID/exe is the program in memory, also when its file was deleted or replaced
+        md5, sha256, sha512 = hashlib.md5(), hashlib.sha256(), hashlib.sha512()
+        with open(f"/proc/{pid}/exe", "rb") as f:
+            for block in iter(lambda: f.read(1 << 20), b""):
+                for h in (md5, sha256, sha512):
+                    h.update(block)
+        md5, sha256, sha512 = md5.hexdigest(), sha256.hexdigest(), sha512.hexdigest()
         hashes = {"path": exe, "md5": md5, "sha256": sha256, "sha512": sha512}
+        gone = deleted_program(exe)
+        if gone:
+            hashes["note"] = {"replaced": "the file was replaced since the start", "deleted": "the file is deleted", "fileless": "there is no file"}[gone]
 
         if show:
             print(f"  {color('Path:', C.YELLOW):<25} {exe}")
             print(f"  {color('MD5:', C.YELLOW):<25} {md5}")
             print(f"  {color('SHA256:', C.YELLOW):<25} {sha256}")
-            print(f"  {color('SHA512:', C.YELLOW):<25} {sha512[:64]}...")
+            print(f"  {color('SHA512:', C.YELLOW):<25} {sha512}")
+            if gone:
+                print(color(f"  [!] {hashes['note']}; these are the hashes of the running program", C.YELLOW))
 
         log(f"Hash | PID={pid} EXE={exe} MD5={md5} SHA256={sha256}")
     except Exception as e:

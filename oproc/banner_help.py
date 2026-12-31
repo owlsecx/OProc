@@ -4,6 +4,7 @@ import platform
 import sys
 from datetime import datetime
 
+from .identity import __version__
 from .colours import C, clear, color, hr, section
 
 BANNER = r"""
@@ -18,7 +19,7 @@ BANNER = r"""
 def banner():
     print(color(BANNER, C.RED))
     print(color("  Process Behavioral & Memory Forensic Analyzer", C.YELLOW, C.BOLD) +
-          color("  v1.0", C.ORANGE, C.BOLD))
+          color(f"  v{__version__}", C.ORANGE, C.BOLD))
     print(color("  Tree │ Sockets │ Files │ Strings │ Dump │ IDS │ Timeline", C.WHITE))
     print()
     print(color("  Author : ", C.DIM) + color("khaled.s.haddad", C.CYAN) +
@@ -32,18 +33,24 @@ def show_help():
     """Styled, detailed help menu."""
     clear()
     banner()
-    section("HELP & USAGE GUIDE — OProc v1.0", C.CYAN)
+    section(f"HELP & USAGE GUIDE — OProc v{__version__}", C.CYAN)
 
     help_data = [
         ("GENERAL", [
-            ("oproc.py",                       "Launch interactive forensic console (requires root)"),
-            ("oproc.py --help",                "Show this help screen"),
-            ("oproc.py --version",             "Show version info"),
-            ("oproc.py --batch <pid>",         "Run full inspection on PID and exit (scriptable)"),
-            ("oproc.py --export json <pid>",   "Export PID inspection to JSON"),
-            ("oproc.py --export html <pid>",   "Export PID inspection to HTML report"),
-            ("oproc.py --watch <pid>",         "Live monitoring mode for a PID"),
-            ("oproc.py --ids",                 "Run Intrusion Detection Scan and exit"),
+            ("OProc",                       "Launch interactive forensic console (requires root)"),
+            ("OProc --help",                "Show this help screen"),
+            ("OProc --version",             "Show version info"),
+            ("OProc --batch <pid>",         "Run full inspection on PID and exit (scriptable)"),
+            ("OProc --export json <pid>",   "Export PID inspection to JSON"),
+            ("OProc --export html <pid>",   "Export PID inspection to HTML report"),
+            ("OProc --watch <pid>",         "Live monitoring mode for a PID"),
+            ("OProc --ids",                 "Run Intrusion Detection Scan and exit"),
+            ("OProc --timeline",            "Write the system snapshot (JSON + HTML) and exit"),
+            ("--env-secrets <pid>",            "Secret-like environment variables of a process"),
+            ("--namespaces <pid>",             "Namespaces, cgroup, capabilities"),
+            ("--compare <pid> <pid>",          "Two processes side by side"),
+            ("--output-dir <dir>",             "Where results go (else: asked, or the current directory)"),
+            ("--no-warn / --no-color",         "No legal question / no colours"),
         ]),
         ("INTERACTIVE MENU", [
             ("[1] Process Tree",               "List all processes with behavioral anomaly detection"),
@@ -58,7 +65,7 @@ def show_help():
             ("[0] Exit",                       "Exit OProc"),
         ]),
         ("BEHAVIORAL ALERTS", [
-            ("[WEBSHELL?]",                    "Web server process spawned a shell interpreter"),
+            ("[WEBSHELL?]",                    "A web server started a shell or a network tool"),
             ("[HIGH CPU]",                     "Process CPU usage > 80% — possible miner/DoS"),
             ("[HIGH MEM]",                     "Process memory usage > 50% — possible leak/attack"),
             ("[NET TOOL]",                     "Known network tool detected (nc, socat, ncat, etc.)"),
@@ -67,7 +74,11 @@ def show_help():
             ("[DELETED EXE]",                  "Process executable was deleted from disk"),
             ("[SUSPICIOUS ENV]",               "Environment contains suspicious variables (LD_PRELOAD etc.)"),
             ("[CRYPTO MINER?]",                "Process shows patterns consistent with coin mining"),
-            ("[REVERSE SHELL?]",               "Outbound shell-like connection detected"),
+            ("[REVERSE SHELL?]",               "A shell reads from or writes to a network socket"),
+        ]),
+        ("SCAN LEVELS", [
+            ("ALERT",                          "Hardly ever seen on a clean machine: look at it first"),
+            ("NOTE",                           "Known also from ordinary programs (JIT compilers, updates)"),
         ]),
         ("OUTPUT FILES", [
             ("oproc_forensic.log",             "Full audit log (chain of custody)"),
@@ -94,21 +105,21 @@ def show_help():
 
     print()
     print(color("  Examples:", C.YELLOW, C.BOLD))
-    print(color("    sudo python3 oproc.py", C.GREEN))
-    print(color("    sudo python3 oproc.py --batch 1234", C.GREEN))
-    print(color("    sudo python3 oproc.py --export html 1234", C.GREEN))
-    print(color("    sudo python3 oproc.py --watch 1234", C.GREEN))
-    print(color("    sudo python3 oproc.py --ids", C.GREEN))
+    print(color("    sudo OProc", C.GREEN))
+    print(color("    sudo OProc --batch 1234", C.GREEN))
+    print(color("    sudo OProc --export html 1234", C.GREEN))
+    print(color("    sudo OProc --watch 1234", C.GREEN))
+    print(color("    sudo OProc --ids", C.GREEN))
     print()
     print(hr("═", 80, C.RED))
 
 def show_version():
     print(color("\n  OProc — Process Behavioral & Memory Forensic Analyzer", C.CYAN, C.BOLD))
-    print(color("  Version  : ", C.DIM) + color("1.0 (OS-Grade Forensic Edition)", C.YELLOW))
+    print(color("  Version  : ", C.DIM) + color(__version__, C.YELLOW))
     print(color("  Author   : ", C.DIM) + color("khaled.s.haddad", C.CYAN))
     print(color("  Website  : ", C.DIM) + color("owlsec.org", C.CYAN))
     print(color("  Platform : ", C.DIM) + color(f"Python {sys.version.split()[0]} on {platform.system()} {platform.machine()}", C.GRAY))
-    print(color("  Build    : ", C.DIM) + color("Debian Linux / OS-integrated forensic tool", C.GRAY))
+    print(color("  Build    : ", C.DIM) + color("Debian Linux", C.GRAY))
     print()
 
 # ─────────────────────────────────────────────────────────────────────────────

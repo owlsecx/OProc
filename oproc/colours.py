@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+import re
+import sys
 
 class C:
     RED      = "\033[91m"
@@ -21,8 +23,18 @@ class C:
     GRAY     = "\033[38;5;245m"
     PINK     = "\033[38;5;213m"
 
+if not sys.stdout.isatty() or os.environ.get("NO_COLOR") or "--no-color" in sys.argv:
+    for _name in [n for n in vars(C) if n.isupper()]:
+        setattr(C, _name, "")
+
 def color(text, *clrs):
     return "".join(clrs) + str(text) + C.RESET
+
+_CONTROL = {c: "\\x%02x" % c for c in (*range(9), *range(11, 32), *range(127, 160))}
+
+def plain(text):
+    """Without colours and control characters: a process chooses its name itself."""
+    return re.sub(r"\033\[[0-9;]*m", "", str(text)).translate(_CONTROL)
 
 def hr(char="─", width=80, clr=C.RED):
     return color(char * width, clr)
@@ -35,7 +47,8 @@ def section(title, clr=C.CYAN):
     print(color("└" + "─" * 78 + "┘", clr))
 
 def clear():
-    os.system('cls' if os.name == 'nt' else 'clear')
+    if sys.stdout.isatty():
+        print("\033[H\033[2J\033[3J", end="", flush=True)
 
 def pause():
     input(color("\n  [↩] Press Enter to continue...", C.YELLOW))

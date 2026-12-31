@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import os
 import re
-import time
+import sys
 from pathlib import Path
 
 from .colours import C, color, section
-from .logging_setup import log
+from .logging_setup import log, open_log
 
 OUTPUT_DIR = None
 
@@ -32,14 +32,37 @@ def safe_output_path(filename: str) -> Path:
     return out
 
 SECRET_ENV_RE = re.compile(
-    r"(PASS(WORD)?|SECRET|TOKEN|API[_-]?KEY|AUTH|CREDENTIAL|PRIVATE[_-]?KEY|AWS_|AZURE_|GCP_)",
+    r"^(?!SSH_AUTH_SOCK$|XAUTHORITY$|.*AUTHORITY$)"
+    r".*(PASS(WORD|WD|PHRASE)?($|_)|SECRET|TOKEN|API[_-]?KEY|AUTH($|_)|CREDENTIAL|PRIVATE[_-]?KEY|ACCESS[_-]?KEY)",
     re.I,
 )
 
 
+def set_output_dir(folder) -> bool:
+    global OUTPUT_DIR
+    os.umask(0o077)                             # dumps hold passwords: only for the owner
+    try:
+        Path(folder).mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        print(color(f"  [✘] Cannot create directory {folder}: {e.strerror or e}", C.RED))
+        return False
+    problem = open_log(folder)
+    if problem:
+        print(color(f"  [✘] Cannot write into {folder}: {problem}", C.RED))
+        return False
+    OUTPUT_DIR = Path(folder)
+    log(f"Output directory configured: {OUTPUT_DIR}")
+    return True
+
+
 def choose_output_dir():
     """Interactive output directory chooser — user picks where results go."""
-    global OUTPUT_DIR
+    if OUTPUT_DIR is not None:                  # given with --output-dir
+        return
+    if not sys.stdin.isatty():                  # a script cannot answer
+        if not set_output_dir("."):
+            sys.exit(1)
+        return
     section("OUTPUT STORAGE CONFIGURATION", C.CYAN)
     print(color("  Where should OProc save all forensic results?\n", C.WHITE))
 
@@ -64,24 +87,20 @@ def choose_output_dir():
                 if not custom:
                     print(color("  [!] Empty path, try again.", C.RED))
                     continue
-                OUTPUT_DIR = Path(custom)
+                wanted = os.path.expanduser(custom)
             else:
-                OUTPUT_DIR = Path(suggestions[idx][0])
-            break
+                wanted = suggestions[idx][0]
+            if set_output_dir(wanted):
+                print(color(f"\n  [✔] Output directory set: {wanted}", C.GREEN))
+                return
         else:
             print(color("  [!] Invalid choice.", C.RED))
 
-    try:
-        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-        print(color(f"\n  [✔] Output directory set: {OUTPUT_DIR}", C.GREEN))
-        log(f"Output directory configured: {OUTPUT_DIR}")
-    except Exception as e:
-        print(color(f"  [✘] Cannot create directory: {e}", C.RED))
-        print(color("  [!] Falling back to current directory.", C.YELLOW))
-        OUTPUT_DIR = Path(".")
-
-    time.sleep(1)
-
 def output_path(filename):
     """Return full output path under OUTPUT_DIR (sanitized)."""
-    return safe_output_path(filename)
+    path = safe_output_path(filename)
+    n = 1
+    while path.exists():                        # two results within one second
+        n += 1
+        path = path.with_name(f"{Path(filename).stem}_{n}{path.suffix}")
+    return path
